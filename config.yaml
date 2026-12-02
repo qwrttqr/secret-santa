@@ -1,4 +1,0 @@
-log_level: DEBUG
-api_server:
-  address: "0.0.0.0:8080"
-  timeout: 5s
