@@ -1,0 +1,118 @@
+openapi: 3.0.3
+info:
+  title: API «Тайный Санта»
+  version: 1.0.0
+paths:
+  /api/v1/keys:
+    get:
+      summary: Сгенерировать пару ключей age
+      responses:
+        '200':
+          description: Публичный и секретный ключи участника.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [public_key, secret_key]
+                properties:
+                  public_key:
+                    type: string
+                  secret_key:
+                    type: string
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/assignments:
+    post:
+      summary: Провести жеребьёвку и зашифровать назначения
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [participants]
+              properties:
+                participants:
+                  type: array
+                  minItems: 2
+                  items:
+                    $ref: '#/components/schemas/Participant'
+      responses:
+        '200':
+          description: Для каждого участника назначение зашифровано его публичным ключом.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EncryptedAssignment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/assignments/decrypt:
+    post:
+      summary: Расшифровать назначение секретным ключом
+      description: Возвращает имя человека, которому участник дарит подарок.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ciphertext, secret_key]
+              properties:
+                ciphertext:
+                  type: string
+                  description: Зашифрованное назначение в формате Base64, полученное после жеребьёвки.
+                secret_key:
+                  type: string
+                  description: Секретный ключ age, соответствующий публичному ключу участника.
+      responses:
+        '200':
+          description: Имя получателя подарка.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recipient]
+                properties:
+                  recipient:
+                    type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+components:
+  responses:
+    BadRequest:
+      description: Некорректные данные запроса или назначение, которое не удалось расшифровать.
+      content:
+        text/plain:
+          schema:
+            type: string
+    InternalError:
+      description: Сервис не смог выполнить запрос.
+      content:
+        text/plain:
+          schema:
+            type: string
+  schemas:
+    Participant:
+      type: object
+      required: [username, public_key]
+      properties:
+        username:
+          type: string
+          minLength: 1
+        public_key:
+          type: string
+          minLength: 1
+    EncryptedAssignment:
+      type: object
+      required: [giver, ciphertext]
+      properties:
+        giver:
+          type: string
+        ciphertext:
+          type: string

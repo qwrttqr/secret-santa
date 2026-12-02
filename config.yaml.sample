@@ -1,0 +1,4 @@
+log_level: INFO
+api_server:
+  address: "127.0.0.1:8080"
+  timeout: 5s

@@ -1,79 +1,76 @@
 package main
 
 import (
-	"bufio"
-	"fmt"
+	"context"
+	"errors"
+	"flag"
+	"log/slog"
+	"net/http"
 	"os"
-	"secret-santa/assignments"
-	"secret-santa/keys"
-	"strings"
+	"os/signal"
+	v1 "secret-santa/api/v1"
+	docs "secret-santa/docs/api"
+	"secret-santa/internal/config"
+	service2 "secret-santa/internal/service"
+	"syscall"
 )
 
 func main() {
-	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	var configPath string
+	flag.StringVar(&configPath, "config", "config.yaml", "server configuration file")
+	flag.Parse()
+
+	cfg := config.MustLoad(configPath)
+
+	logger := mustMakeLogger(cfg.LogLevel)
+
+	logger.Info("starting server")
+	logger.Debug("debug messages are enabled")
+
+	crypto := service2.NewCrypto(logger, &service2.Pairs{})
+	mainMux := http.NewServeMux()
+	mainMux.Handle("/api/v1/", v1.RegisterRoutes(crypto))
+	mainMux.HandleFunc("GET /api/v1/openapi.yaml", docs.ServeOpenAPI)
+	mainMux.Handle("/docs/", docs.RegisterRoutes())
+
+	server := http.Server{
+		Addr:        cfg.HTTPConfig.Address,
+		Handler:     mainMux,
+		ReadTimeout: cfg.HTTPConfig.Timeout,
 	}
-}
 
-func run() error {
-	input := bufio.NewScanner(os.Stdin)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
-	for {
-		fmt.Println("Тайный санта!!!")
-		fmt.Println("1. Сгенерировать пару ключей")
-		fmt.Println("2. Добавить участников и получить их зашифронные сообщения")
-		fmt.Println("3. Расшифровать назначение")
-		fmt.Println("0. Выход")
-		fmt.Print("> ")
-
-		if !input.Scan() {
-			return input.Err()
+	go func() {
+		<-ctx.Done()
+		logger.Debug("shutting down server")
+		if err := server.Shutdown(context.Background()); err != nil {
+			logger.Error("erroneous shutdown", "error", err)
 		}
+	}()
 
-		switch strings.TrimSpace(input.Text()) {
-		case "1":
-			if err := keys.GenerateKeys(); err != nil {
-				fmt.Fprintf(os.Stderr, "Не удалось сгенерировать ключи: %v\n", err)
-			}
-		case "2":
-			rows, err := assignments.GetUserNamesAndGeneratePairs(input)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Не удалось сгенерировать пары: %v\n", err)
-				continue
-			}
-			fmt.Println("Участники и их сообщения:")
-			for _, row := range rows {
-				fmt.Printf("%s\n%s\n+++++++++\n", row.Giver, row.CipherText)
-			}
-
-		case "3":
-			if err := decryptAssignment(input); err != nil {
-				fmt.Fprintf(os.Stderr, "Не удалось расшифровать назначение: %v\n", err)
-			}
-		case "0":
-			return nil
-		default:
-			fmt.Println("Выберите 0, 1, 2 или 3.")
+	logger.Info("Running HTTP server", "address", cfg.HTTPConfig.Address)
+	if err := server.ListenAndServe(); err != nil {
+		if !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("server closed unexpectedly", "error", err)
+			return
 		}
 	}
 }
 
-func decryptAssignment(input *bufio.Scanner) error {
-	fmt.Print("Шифротекст: ")
-	if !input.Scan() {
-		return input.Err()
+func mustMakeLogger(logLevel string) *slog.Logger {
+	var level slog.Level
+	switch logLevel {
+	case "DEBUG":
+		level = slog.LevelDebug
+	case "INFO":
+		level = slog.LevelInfo
+	case "ERROR":
+		level = slog.LevelError
+	default:
+		panic("unknown log level: " + logLevel)
 	}
-	ciphertext := input.Text()
-
-	fmt.Print("Секретный ключ: ")
-	if !input.Scan() {
-		return input.Err()
-	}
-	assignment, err := keys.DecryptAssignment(ciphertext, input.Text())
-	if err != nil {
-		return err
-	}
-	fmt.Printf("Вы дарите подарок: %s\n", assignment)
-	return nil
+	handler := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})
+	return slog.New(handler)
 }
